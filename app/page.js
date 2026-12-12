@@ -110,7 +110,11 @@ const I18N = {
     of: "of",
     noMore: "No more trades",
     showing: "Showing",
-    bvet: "BVET",
+    bvet: "VET",
+    wallet: "Wallet",
+    tx: "Tx",
+    insufficientData: "Not enough data for this range yet",
+    points: "points",
   },
   bn: {
     appName: "B3TR অ্যালার্ট",
@@ -215,7 +219,11 @@ const I18N = {
     of: "এর",
     noMore: "আর ট্রেড নেই",
     showing: "দেখানো হচ্ছে",
-    bvet: "BVET",
+    bvet: "VET",
+    wallet: "ওয়ালেট",
+    tx: "Tx",
+    insufficientData: "এই রেঞ্জের জন্য এখনো পর্যাপ্ত ডেটা নেই",
+    points: "পয়েন্ট",
   },
 };
 
@@ -369,20 +377,21 @@ const Icon = {
   ),
 };
 
-function PriceChart({ history, alerts, current }) {
+function PriceChart({ history, alerts, current, emptyLabel }) {
   const data = history?.length ? history : [];
   const prices = data.map((x) => Number(x.price)).filter((n) => n > 0);
-  if (current > 0) prices.push(current);
+  if (current > 0) prices.push(Number(current));
   if (prices.length < 2) {
     return (
-      <div className="chart-wrap" style={{ display: "grid", placeItems: "center", color: "var(--muted)", fontSize: 13 }}>
-        —
+      <div className="chart-wrap chart-empty">
+        {emptyLabel || "—"}
       </div>
     );
   }
   const mn = Math.min(...prices);
   const mx = Math.max(...prices);
-  const pad = (mx - mn) * 0.08 || mx * 0.01;
+  // always leave visual room even when flat
+  const pad = Math.max((mx - mn) * 0.12, mx * 0.002, 1e-9);
   const lo = mn - pad;
   const hi = mx + pad;
   const rg = hi - lo || 1;
@@ -808,7 +817,16 @@ export default function Home() {
                 </div>
               )}
 
-              <PriceChart history={rangedHistory} alerts={d.alerts} current={price?.price} />
+              <PriceChart
+                history={rangedHistory}
+                alerts={d.alerts}
+                current={price?.price}
+                emptyLabel={L("insufficientData")}
+              />
+              <div className="range-meta">
+                {rangedHistory.length} {L("points")}
+                {rangeId === "custom" ? ` · ${customVal} ${L(customUnit)}` : rangeId !== "all" ? ` · ${RANGE_PRESETS.find(p=>p.id===rangeId)?.label || rangeId}` : ` · ${L("allTime")}`}
+              </div>
               <div className="stats">
                 <div className="stat up">
                   <b>{usd(hi)}</b>
@@ -853,7 +871,7 @@ export default function Home() {
             </div>
 
             <div style={{ height: 12 }} />
-            <button className="btn btn-primary btn-full" onClick={() => setSheet(true)}>
+            <button className="btn btn-primary btn-full new-alert-btn" onClick={() => setSheet(true)}>
               {Icon.plus({})} {L("newAlert")}
             </button>
           </>
@@ -914,7 +932,7 @@ export default function Home() {
         {tab === "trades" && (
           <>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
-              <div className="section-title" style={{ margin: 0 }}>BetterSwap · B3TR/BVET</div>
+              <div className="section-title" style={{ margin: 0 }}>BetterSwap · B3TR/VET</div>
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                 <select
                   className="sort-select"
@@ -947,6 +965,8 @@ export default function Home() {
                       {L("forBVET")}{" "}
                       {(tr.bvet || 0).toLocaleString(undefined, { maximumFractionDigits: 4 })} {L("bvet")}
                       {" · "}
+                      {usd(tr.usd, 2)}
+                      {" · "}
                       {tr.time
                         ? new Date(tr.time).toLocaleString(lang === "bn" ? "bn-BD" : "en-US", {
                             month: "short",
@@ -956,6 +976,27 @@ export default function Home() {
                           })
                         : ""}
                     </div>
+                    {(tr.wallet || tr.txId) && (
+                      <div className="meta trade-ids">
+                        {tr.wallet && (
+                          <span title={tr.wallet}>
+                            {L("wallet")}: {tr.wallet.slice(0, 6)}…{tr.wallet.slice(-4)}
+                          </span>
+                        )}
+                        {tr.wallet && tr.txId && <span className="dot">·</span>}
+                        {tr.txId && (
+                          <a
+                            className="tx-link"
+                            href={`https://explore.vechain.org/transactions/${tr.txId}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={tr.txId}
+                          >
+                            {L("tx")}: {tr.txId.slice(0, 8)}…
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="usd">{usd(tr.usd, 2)}</div>
                 </div>

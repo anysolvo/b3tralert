@@ -779,3 +779,66 @@ textarea { min-height: 72px; resize: vertical; }
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+
+/* Chart empty + range meta */
+.chart-empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  padding: 0 16px;
+  min-height: 120px;
+}
+.range-meta {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 4px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Trade ids */
+.trade-ids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  margin-top: 3px;
+}
+.trade-ids .dot { color: var(--muted); }
+.tx-link {
+  color: var(--brand);
+  text-decoration: none;
+  font-weight: 600;
+}
+.tx-link:hover { text-decoration: underline; }
+
+/* New alert button polish */
+.new-alert-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.new-alert-btn svg { width: 18px; height: 18px; }
+
+/* Range chips more tappable */
+.range-chip {
+  min-height: 30px;
+  touch-action: manipulation;
+}
+.range-bar {
+  margin-top: 10px;
+}
+
+/* Prevent sheet/nav overlap issues */
+.sheet {
+  z-index: 61;
+}
+.sheet-bg {
+  z-index: 60;
+}
+.nav {
+  z-index: 40;
+}

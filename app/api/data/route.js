@@ -97,6 +97,9 @@ export async function POST(req) {
           bvet,
           time: t.createdAt || t.updatedAt,
           block: t.blockNumber,
+          wallet: t.txOrigin || t.sender || t.toAddress || null,
+          sender: t.sender || null,
+          to: t.toAddress || null,
         };
       });
       const hasMore = raw.length >= pageSize;
