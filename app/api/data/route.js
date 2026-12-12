@@ -1,0 +1,61 @@
+import { createClient } from "@supabase/supabase-js";
+import webpush from "web-push";
+import { NextResponse } from "next/server";
+export const dynamic = "force-dynamic";
+const TOKEN = "0x5ef79995fe8a89e0812330e4378eb2660cede699";
+const err = (m, s = 400) => NextResponse.json({ error: m }, { status: s });
+
+export async function POST(req) {
+  if (!process.env.APP_PASSWORD || req.headers.get("x-app-key") !== process.env.APP_PASSWORD) return err("Wrong password", 401);
+  const b = await req.json().catch(() => ({}));
+  const db = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  const ok = (d = { ok: true }) => NextResponse.json(d);
+
+  switch (b.action) {
+    case "price": {
+      const r = await fetch(`https://www.betterswap.io/api/token-prices/stats?addresses=${TOKEN}`, { cache: "no-store", signal: AbortSignal.timeout(8000) }).catch(() => null);
+      const d = r && r.ok ? (await r.json())?.[0] : null;
+      if (!d) return err("Price unavailable", 502);
+      return ok({ price: d.price, c1h: d.priceChange1hPercent, c24h: d.priceChange24hPercent });
+    }
+    case "state": {
+      const [al, lg, h, st, ps] = await Promise.all([
+        db.from("alerts").select("*").order("created_at", { ascending: false }),
+        db.from("alert_logs").select("*").order("created_at", { ascending: false }).limit(20),
+        db.from("price_history").select("ts,price").order("ts", { ascending: false }).limit(960),
+        db.from("app_state").select("*"),
+        db.from("push_subs").select("endpoint"),
+      ]);
+      return ok({ alerts: al.data || [], logs: lg.data || [], history: (h.data || []).reverse(), state: Object.fromEntries((st.data || []).map((x) => [x.key, x.value])), subs: ps.data?.length || 0 });
+    }
+    case "create": {
+      const a = b.alert || {}, v = Number(a.value);
+      if (!["above", "below", "drop", "rise", "spread"].includes(a.type) || !(v > 0)) return err("Enter a valid value");
+      const row = { type: a.type, message: String(a.message || "").slice(0, 200) || null, repeat: !!a.repeat, cooldown_min: Math.max(0, Number(a.cooldown) || 0) };
+      if (a.type === "above" || a.type === "below") row.target = v;
+      else { row.pct = v; row.window_min = Math.max(1, Math.min(1440, Number(a.window) || 15)); }
+      const { error } = await db.from("alerts").insert(row);
+      return error ? err(error.message, 500) : ok();
+    }
+    case "toggle": { await db.from("alerts").update({ active: !!b.active, armed: true }).eq("id", b.id); return ok(); }
+    case "remove": { await db.from("alerts").delete().eq("id", b.id); return ok(); }
+    case "subscribe": {
+      const s = b.sub;
+      if (!s?.endpoint || !s?.keys?.p256dh || !s?.keys?.auth) return err("Bad subscription");
+      await db.from("push_subs").upsert({ endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth });
+      return ok();
+    }
+    case "test": {
+      webpush.setVapidDetails(process.env.VAPID_SUBJECT, process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+      const { data: subs } = await db.from("push_subs").select("*");
+      if (!subs?.length) return err("Turn on notifications on this phone first");
+      let sent = 0;
+      await Promise.all(subs.map(async (s) => {
+        try { await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify({ title: "B3TR Alerts", body: "Test notification — alerts are working ✅", tag: "test" }), { urgency: "high", TTL: 300 }); sent++; }
+        catch (e) { if ([404, 410].includes(e.statusCode)) await db.from("push_subs").delete().eq("endpoint", s.endpoint); }
+      }));
+      return sent ? ok({ sent }) : err("Could not deliver. Turn notifications off and on again.");
+    }
+    default: return err("Unknown action");
+  }
+}
