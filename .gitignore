@@ -3,3 +3,5 @@ node_modules
 .env.local
 .vercel
 b3tr-price-alert.zip
+*.log
+.DS_Store

@@ -1,3 +1,2 @@
-project_id = "b3tr-price-alert"
 [functions.check-price]
 verify_jwt = false
