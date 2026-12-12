@@ -106,6 +106,133 @@ export async function POST(req) {
       return ok({ trades: rows, page, pageSize, hasMore });
     }
 
+
+    case "chart": {
+      const range = String(b.range || "1h");
+      const customMs = Number(b.ms) || 0;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const presets = {
+        "15m": { sec: 15 * 60, res: "1" },
+        "1h": { sec: 60 * 60, res: "1" },
+        "4h": { sec: 4 * 60 * 60, res: "5" },
+        "12h": { sec: 12 * 60 * 60, res: "15" },
+        "24h": { sec: 24 * 60 * 60, res: "15" },
+        "7d": { sec: 7 * 24 * 60 * 60, res: "60" },
+        "30d": { sec: 30 * 24 * 60 * 60, res: "240" },
+        all: { sec: 400 * 24 * 60 * 60, res: "1D" },
+      };
+      let sec;
+      let res;
+      if (range === "custom" && customMs > 0) {
+        sec = Math.floor(customMs / 1000);
+        if (sec <= 3600) res = "1";
+        else if (sec <= 6 * 3600) res = "5";
+        else if (sec <= 48 * 3600) res = "15";
+        else if (sec <= 14 * 24 * 3600) res = "60";
+        else if (sec <= 90 * 24 * 3600) res = "240";
+        else res = "1D";
+      } else {
+        const p = presets[range] || presets["1h"];
+        sec = p.sec;
+        res = p.res;
+      }
+      sec = Math.max(sec, 600);
+      const from = nowSec - sec;
+
+      // current USD price
+      let usd = null;
+      try {
+        const pr = await fetch(
+          `https://www.betterswap.io/api/token-prices/stats?addresses=${TOKEN}`,
+          { cache: "no-store", signal: AbortSignal.timeout(8000) }
+        );
+        if (pr.ok) {
+          const j = await pr.json();
+          usd = Number(j?.[0]?.price) || null;
+        }
+      } catch {}
+
+      // BetterSwap OHLCV bars (pair ratio) → scale to USD
+      let bars = [];
+      try {
+        const br = await fetch("https://charts.betterswap.io/bars", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({
+            pairAddress: PAIR,
+            from,
+            to: nowSec,
+            resolution: res,
+            isInverted: false,
+            decimal0: 18,
+            decimal1: 18,
+            countBack: 500,
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        if (br.ok) bars = (await br.json()) || [];
+      } catch {}
+
+      if (!Array.isArray(bars) || bars.length < 2) {
+        // fallback: local price_history
+        const { data: h } = await db
+          .from("price_history")
+          .select("ts,price")
+          .gte("ts", new Date((nowSec - sec) * 1000).toISOString())
+          .order("ts", { ascending: true })
+          .limit(5000);
+        const history = (h || []).map((x) => ({
+          ts: x.ts,
+          price: Number(x.price),
+        }));
+        return ok({ history, source: "local", usd });
+      }
+
+      // keep only bars inside requested window
+      const fromMs = from * 1000;
+      bars = bars.filter((bar) => Number(bar.time) >= fromMs);
+      if (bars.length < 2) {
+        bars = (await (async () => {
+          try {
+            const br = await fetch("https://charts.betterswap.io/bars", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                pairAddress: PAIR,
+                from,
+                to: nowSec,
+                resolution: res,
+                isInverted: false,
+                decimal0: 18,
+                decimal1: 18,
+                countBack: 500,
+              }),
+              signal: AbortSignal.timeout(12000),
+            });
+            return br.ok ? (await br.json()) || [] : [];
+          } catch {
+            return [];
+          }
+        })());
+      }
+
+      const lastClose = Number(bars[bars.length - 1]?.close) || 0;
+      const scale = usd && lastClose > 0 ? usd / lastClose : 1;
+      const history = bars
+        .map((bar) => ({
+          ts: new Date(bar.time).toISOString(),
+          price: Number(bar.close) * scale,
+        }))
+        .filter((x) => x.price > 0 && new Date(x.ts).getTime() >= fromMs - 60000);
+
+      // append current usd point
+      if (usd > 0) {
+        history.push({ ts: new Date().toISOString(), price: usd });
+      }
+
+      return ok({ history, source: "betterswap", usd, resolution: res });
+    }
+
     case "create": {
       const a = b.alert || {};
       const v = Number(a.value);

@@ -471,6 +471,9 @@ export default function Home() {
   const [tradeSort, setTradeSort] = useState("time");
   const [tradeHasMore, setTradeHasMore] = useState(false);
   const [tradeLoading, setTradeLoading] = useState(false);
+  const [chartHistory, setChartHistory] = useState([]);
+  const [chartLoading, setChartLoading] = useState(false);
+  const [chartSource, setChartSource] = useState("");
 
   const L = useCallback((k) => t(lang, k), [lang]);
   const toast = (m) => {
@@ -559,6 +562,36 @@ export default function Home() {
     if (key && tab === "trades") loadTrades(1);
   }, [key, tab, loadTrades]);
 
+  const loadChart = useCallback(async () => {
+    if (!key) return;
+    setChartLoading(true);
+    try {
+      const payload = { range: rangeId };
+      if (rangeId === "custom") {
+        const n = Math.max(1, Number(customVal) || 1);
+        payload.ms = n * (UNIT_MS[customUnit] || UNIT_MS.hour);
+      }
+      const r = await api(key, "chart", payload);
+      setChartHistory(r.history || []);
+      setChartSource(r.source || "");
+    } catch {
+      setChartHistory([]);
+      setChartSource("");
+    }
+    setChartLoading(false);
+  }, [key, rangeId, customVal, customUnit]);
+
+  useEffect(() => {
+    if (key) loadChart();
+  }, [key, loadChart]);
+
+  // refresh chart with price poll
+  useEffect(() => {
+    if (!key) return;
+    const id = setInterval(loadChart, 60000);
+    return () => clearInterval(id);
+  }, [key, loadChart]);
+
   // countdown tick every second
   useEffect(() => {
     const id = setInterval(() => setTick((x) => x + 1), 1000);
@@ -643,7 +676,7 @@ export default function Home() {
   const isPct = f.type === "drop" || f.type === "rise" || f.type === "spread";
   const isPrice = f.type === "above" || f.type === "below" || f.type === "exact";
 
-  // chart range
+  // chart range label only (data comes from API)
   const activeRangeMs = useMemo(() => {
     if (rangeId === "custom") {
       const n = Math.max(1, Number(customVal) || 1);
@@ -653,10 +686,7 @@ export default function Home() {
     return p ? p.ms : 60 * 60 * 1000;
   }, [rangeId, customVal, customUnit]);
 
-  const rangedHistory = useMemo(
-    () => filterHistory(d.history, activeRangeMs),
-    [d.history, activeRangeMs]
-  );
+  const rangedHistory = chartHistory;
   const { hi, lo, change: rangeChange } = useMemo(
     () => rangeStats(rangedHistory, price?.price),
     [rangedHistory, price?.price]
@@ -817,15 +847,23 @@ export default function Home() {
                 </div>
               )}
 
-              <PriceChart
-                history={rangedHistory}
-                alerts={d.alerts}
-                current={price?.price}
-                emptyLabel={L("insufficientData")}
-              />
+              {chartLoading && !rangedHistory.length ? (
+                <div className="chart-wrap chart-empty">{L("loading")}</div>
+              ) : (
+                <PriceChart
+                  history={rangedHistory}
+                  alerts={d.alerts}
+                  current={price?.price}
+                  emptyLabel={L("insufficientData")}
+                />
+              )}
               <div className="range-meta">
-                {rangedHistory.length} {L("points")}
-                {rangeId === "custom" ? ` · ${customVal} ${L(customUnit)}` : rangeId !== "all" ? ` · ${RANGE_PRESETS.find(p=>p.id===rangeId)?.label || rangeId}` : ` · ${L("allTime")}`}
+                {chartLoading ? L("loading") : `${rangedHistory.length} ${L("points")}`}
+                {rangeId === "custom"
+                  ? ` · ${customVal} ${L(customUnit)}`
+                  : rangeId !== "all"
+                    ? ` · ${RANGE_PRESETS.find((p) => p.id === rangeId)?.label || rangeId}`
+                    : ` · ${L("allTime")}`}
               </div>
               <div className="stats">
                 <div className="stat up">
